@@ -1,0 +1,1 @@
+{"id": "shafaymirza/solar-inspector-rgb-yolo11m", "title": "solar-inspector-rgb-yolo11m", "code_file": "train.py", "language": "python", "kernel_type": "script", "is_private": true, "enable_gpu": true, "enable_internet": true, "dataset_sources": ["shafaymirza/solar-farm-inspector-defects"], "competition_sources": [], "kernel_sources": []}

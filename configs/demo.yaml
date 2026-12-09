@@ -1,0 +1,64 @@
+# Timeline for tools/make_demo.py (renders release/SolarFarmInspector_demo.mp4)
+crossfade: 0.45
+music: data/music/cinematic_corporate_alex_morgan_556231.mp3
+music_volume: 0.8
+music_fade_out: 3.0
+segments_for_totals: [rgb_topdown, rgb_lowpass, rgb_closeup, thermal_flight]
+
+timeline:
+  - type: hook
+    duration: 2.6
+    bg: rgb_topdown
+    bg_t: 3.0
+    lines:
+      - {text: "A drone flies the solar farm.", size: 64}
+      - {text: "AI finds every fault and prices it.", size: 64, accent: true, delay: 0.5}
+
+  - type: reveal
+    segment: rgb_lowpass
+    start: 1.5
+    duration: 4.2
+    hold: 0.6
+
+  - type: segment
+    segment: rgb_lowpass
+    start: 5.7
+    duration: 7.5
+    lower_third: {num: "01", title: "Every panel gets a health score", sub: "YOLO11-seg panels, YOLO11m defects, ByteTrack IDs", at: 0.4, show: 3.4}
+
+  - type: segment
+    segment: rgb_topdown
+    start: 4.0
+    duration: 6.0
+    lower_third: {num: "02", title: "Healthy array, nothing flagged", sub: "256 panels tracked, no defects flagged on this pass", at: 0.3, show: 3.2}
+
+  - type: segment
+    segment: rgb_closeup
+    start: 1.0
+    duration: 7.5
+    lower_third: {num: "03", title: "Soiling, droppings, cracks, snow", sub: "Held-out test images, never seen in training", at: 0.3, show: 3.2}
+
+  - type: segment
+    segment: thermal_flight
+    start: 3.5
+    duration: 10.0
+    lower_third: {num: "04", title: "Thermal IR: hotspots to string faults", sub: "Real IR test images in a labelled mosaic pan", at: 0.3, show: 3.4}
+
+  - type: image
+    file: site_map_thermal_flight.png
+    duration: 4.0
+    lower_third: {num: "05", title: "Site map of every fault", sub: "Motion-compensated, each defect counted once", at: 0.3, show: 3.0}
+
+  - type: stats
+    duration: 5.5
+    count_up: 1.8
+    subtitle: "4 flights  |  loss assumptions in configs/default.yaml"
+
+  - type: closing
+    duration: 4.5
+    bg: rgb_topdown
+    bg_t: 12.0
+    lines:
+      - {text: "Solar Farm Inspector", size: 72}
+      - {text: "Open source  |  YOLO11  |  Python", size: 36, muted: true, delay: 0.3}
+      - {text: "github.com/shafaymirza/SolarFarmInspector", size: 40, accent: true, delay: 0.6}
