@@ -1,0 +1,73 @@
+# Solar Farm Inspector: default configuration.
+# Every number used to turn detections into kW and money lives here, so a site owner can
+# swap in their own module datasheet, irradiance and tariff without touching code.
+
+models:
+  panels: weights/panels_yolo11s-seg.pt      # PV table / module instance segmentation
+  rgb: weights/rgb_defects_yolo11m.pt        # visual defects (soiling, bird drops, damage, snow)
+  thermal: weights/thermal_defects_yolo11m.pt  # infrared anomalies (hotspots, cell faults, diodes)
+
+inference:
+  imgsz_panels: 960
+  imgsz_defects: 960
+  conf_panels: 0.35
+  conf_defects: 0.25
+  iou: 0.5
+  device: cpu
+  frame_stride: 2          # run the models on every Nth frame; in between, detections follow the camera motion
+  max_width: 1920          # frames are resized to at most this width before inference
+
+tracking:
+  track_high_thresh: 0.35
+  track_low_thresh: 0.1
+  new_track_thresh: 0.4
+  track_buffer: 30         # frames at 30 fps; scaled to the real frame rate
+  match_thresh: 0.8
+  min_hits: 4              # a defect must be seen this many times before it is counted
+  vote_decay: 0.96         # per-frame decay of the class vote
+
+assignment:
+  min_overlap: 0.5         # share of a defect box that must fall inside a panel to assign it
+
+# ---------------------------------------------------------------------------------------
+# Loss model.  kW lost per defect = loss_fraction x affected_kwp
+#   affected_kwp = module_wp / 1000 x modules_affected
+# Annual energy = kW lost x peak_sun_hours x 365 x performance_ratio
+# Annual money  = annual kWh x tariff
+# ---------------------------------------------------------------------------------------
+economics:
+  module_wp: 550            # Wp of one utility-scale module (typical 144 half-cell mono PERC)
+  modules_per_table: 26     # modules on one table / panel unit seen from the air
+  modules_per_string: 26    # a string outage takes the whole string down
+  peak_sun_hours: 4.5       # kWh/m2/day, a mid-latitude site average
+  performance_ratio: 0.8    # inverter, wiring and temperature losses already in the baseline
+  tariff_per_kwh: 0.11      # PPA / feed-in price
+  currency: USD
+  repair_days: 30           # how long a fault typically stays until the next maintenance round
+
+defects:
+  # name: [display label, loss_fraction, modules_affected, severity weight 0..100, colour hex]
+  # loss_fraction is the share of output lost on the affected modules.
+  #   hotspot        single overheated cell: ~1/3 of a substring bypassed some of the time   (IEC TS 62446-3 class 2)
+  #   cell_fault     multi-cell / cell-string heating: one substring effectively lost         (~33%)
+  #   bypass_diode   activated or shorted bypass diode: one of three substrings lost          (33%)
+  #   string_fault   whole string open or disconnected                                        (100% of the string)
+  #   soiling        dust / dirt film, typical soiling loss 5-25%                              (15%)
+  #   bird_drop      localised hard shading on a few cells, often trips a bypass diode         (10%)
+  #   damage         cracked glass / physical damage, moisture ingress follows                  (25%)
+  #   snow           snow covering the module                                                  (90%)
+  #   electrical     burn marks, delamination, junction-box damage                             (50%)
+  hotspot:      ["Hotspot",          0.08, 1,  35, "#f59e0b"]
+  cell_fault:   ["Cell fault",       0.33, 1,  55, "#f97316"]
+  bypass_diode: ["Bypass diode",     0.33, 1,  60, "#ef4444"]
+  string_fault: ["String fault",     1.00, 26, 90, "#dc2626"]
+  soiling:      ["Soiling",          0.15, 1,  20, "#eab308"]
+  bird_drop:    ["Bird droppings",   0.10, 1,  25, "#a3e635"]
+  damage:       ["Physical damage",  0.25, 1,  70, "#f43f5e"]
+  snow:         ["Snow cover",       0.90, 1,  30, "#e2e8f0"]
+  electrical:   ["Electrical damage", 0.50, 1, 80, "#d946ef"]
+
+health:
+  # panel health = 100 - sum(severity weights of its defects), floored at 0
+  critical_below: 45
+  warning_below: 85
