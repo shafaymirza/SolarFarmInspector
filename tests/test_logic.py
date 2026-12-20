@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from solar_inspector.analytics import (CRITICAL, OK, WARNING, health_score, loss_summary, overlap_fraction,
-                                       severity, warp_boxes)
+from solar_inspector.analytics import (CRITICAL, OK, WARNING, GroundMap, Inspector, health_score, loss_summary,
+                                       overlap_fraction, same_spot, severity, warp_boxes)
 from solar_inspector.config import load_config
 from solar_inspector.report import maintenance_list
 from solar_inspector.tracking import ClassVote, ModeVote
@@ -76,3 +76,60 @@ def test_maintenance_list_orders_critical_first():
     rows = maintenance_list(panels, defects)
     assert [r["panel_id"] for r in rows] == ["P-003", "P-002"]
     assert rows[0]["priority"] == 1 and "string" in rows[0]["action"].lower()
+
+
+def _rect(x1, y1, x2, y2):
+    return np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], np.float32)
+
+
+def test_ground_map_merges_parts_of_a_row_but_not_neighbours():
+    g = GroundMap()
+    row = g.locate(_rect(0, 0, 100, 800), create=True)
+    assert g.locate(_rect(0, 0, 100, 300), create=True) == row       # top part of the same row
+    assert g.locate(_rect(0, 500, 100, 800), create=True) == row     # bottom part of the same row
+    assert g.locate(_rect(160, 0, 260, 800), create=True) != row     # the next row
+    assert g.locate(_rect(900, 0, 990, 800)) is None                 # empty ground, not asked to create
+
+
+def test_ground_map_whole_row_swallows_earlier_parts():
+    g = GroundMap()
+    a = g.locate(_rect(0, 0, 100, 300), create=True)
+    b = g.locate(_rect(0, 320, 100, 600), create=True)
+    assert a != b
+    g.locate(_rect(0, 0, 100, 600), create=True)
+    assert g.find(a) == g.find(b)
+
+
+def test_ground_map_keeps_touching_modules_apart():
+    g = GroundMap()
+    ids = [g.locate(_rect(i * 40, 0, i * 40 + 38, 60), create=True) for i in range(6)]
+    assert len({g.find(i) for i in ids}) == 6
+
+
+def test_same_spot():
+    a = np.array([0, 0, 20, 20.])
+    assert same_spot(a, a + 4)
+    assert not same_spot(a, a + 30)
+    assert not same_spot(a, np.array([0, 0, 100, 200.]))  # small defect inside a large one
+
+
+def _det(boxes, defects=()):
+    b = np.array(boxes, np.float64).reshape(-1, 4)
+    d = np.array(defects, np.float64).reshape(-1, 4)
+    return {"H": np.eye(3),
+            "panels": {"xyxy": b, "conf": np.full(len(b), 0.9), "poly": [_rect(*x) for x in b]},
+            "defects": {"xyxy": d, "conf": np.full(len(d), 0.9), "cls": np.zeros(len(d), int)}}
+
+
+def test_row_then_parts_and_lost_defect_count_once(cfg):
+    insp = Inspector(cfg, 30.0, ["soiling"], "rgb")
+    fi = 0
+    for det, n in [(_det([[0, 0, 100, 800]], [[20, 20, 60, 60]]), 10), (_det([[0, 0, 100, 800]]), 60),
+                   (_det([[0, 0, 100, 260], [0, 270, 100, 530], [0, 540, 100, 800]], [[22, 20, 62, 60]]), 20)]:
+        for _ in range(n):
+            st = insp.step(fi, det)
+            fi += 1
+    assert st["totals"]["n_panels"] == 1
+    assert st["totals"]["n_defects"] == 1
+    defects, panels = insp.records()
+    assert len(panels) == 1 and defects[0]["panel_id"] == panels[0]["panel_id"] == "P-001"

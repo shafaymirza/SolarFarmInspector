@@ -10,7 +10,7 @@ Full 1080p demo video and model weights: [v1.0 release](https://github.com/shafa
 |---|---|---|
 | ![rgb](assets/frame_0.jpg) | ![thermal](assets/frame_1.jpg) | ![summary](assets/summary_card.png) |
 
-Demo run totals (4 short flights, default assumptions): 937 panels inspected, 83 defects, 49.9 kW lost, about $7,200 a year.
+Demo run totals (4 short clips, default assumptions): 397 panel units (a unit is a module or a whole row, whichever the model outlines), 81 reported defects, 48.9 kW lost, about $7,060 a year. These are model outputs, not verified faults. The demo GIF and release video were made before panel counting was fixed, so they show a higher panel count.
 
 ## What it does
 
@@ -18,7 +18,7 @@ Demo run totals (4 short flights, default assumptions): 937 panels inspected, 83
 - **Defect detection** with two fine-tuned YOLO11m models:
   - thermal IR: hotspot, cell fault, bypass diode fault, string fault
   - RGB: soiling, bird droppings, physical damage, snow cover, electrical damage
-- **Counted once.** Camera motion is estimated with optical flow and every detection is warped into a ground frame before ByteTrack sees it, so static panels stay still for the Kalman filter. Defects need several confirmed hits, and their class and panel are decided by confidence-weighted voting. A defect seen for 200 frames is still one defect.
+- **Counted once.** Camera motion is estimated with optical flow and every detection is warped into a ground frame before ByteTrack sees it, so static panels stay still for the Kalman filter. Defects need several confirmed hits, and their class and panel are decided by confidence-weighted voting. The aim is that a defect seen for 200 frames is still one defect. Panels are identified by the ground they stand on, so a row outlined whole in one frame and in parts in the next stays one panel unit. Counts are estimates: they have not been checked against a full hand count.
 - **Panel health and severity.** Every panel gets a 0 to 100 health score and a status of OK, warning or critical.
 - **Business output.** Energy and money lost per defect from assumptions you set in YAML, a prioritised maintenance list, and a site map of every fault.
 - **Deliverables per run:** annotated video with a live HUD, a raw copy for before/after, a summary card, CSV and JSON defect logs, a maintenance CSV, site map PNGs, and a one-page HTML report.
@@ -75,6 +75,8 @@ Per class mAP50 (val / test):
 
 Honest notes:
 
+- In plain terms, on 150 random test images each at the default confidence (0.25), the thermal model found 59% of labelled defects and 68% of its boxes were right. The RGB model found 34%, and 44% of its boxes were right. Treat the output as a shortlist for a person to check, not a final verdict. Reproduce with `tools/check_accuracy.py`.
+- On the small-farm clip the RGB model reports physical damage on modules that are only a lighter colour than their neighbours. Those look like false alarms.
 - String faults have only 165 training boxes, so their test score swings a lot.
 - The RGB set merges several public datasets with different labelling styles (loose vs tight soiling boxes, for example). That caps the RGB numbers more than the model does.
 - Panel segmentation scores much lower on val than on test (precision 0.39 on val). The val split mixes sources whose labels do not mark every panel, so correct masks are partly counted as false positives. Treat the true figure as somewhere between the two.
@@ -143,6 +145,8 @@ Runs on CPU (about 1 to 2 s per analysed frame with `frame_stride: 2`). Set `inf
 
 Tests: `pytest`
 
+Compare detections with human labels, with side-by-side pictures: `python tools/check_accuracy.py --data PATH_TO_YOLO_DATASET --model thermal`
+
 ## Project layout
 
 ```
@@ -157,7 +161,7 @@ assets/                plots and README media
 ## About the demo footage
 
 - RGB segments use real drone footage from Pexels (links below).
-- The thermal segment and the close-range RGB segment are **labelled mosaics of real held-out test images** panned like a flight. No free, clearly licensed thermal drone video of a solar farm was available. The images are real and were never seen in training, and every detection in the video is a genuine model prediction on those pixels. The HUD caption says so on screen.
+- The thermal segment and the close-range RGB segment are **labelled mosaics of real validation and test images** panned like a flight. No free, clearly licensed thermal drone video of a solar farm was available. None of them were trained on, but most of the thermal ones come from the validation split, which was used to pick the best checkpoint. Every detection in the video is a genuine model prediction on those pixels. The HUD caption says so on screen.
 
 ## Credits
 

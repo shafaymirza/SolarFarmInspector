@@ -130,7 +130,13 @@ class HudRenderer:
                 d.line(pts + [pts[0]], fill=(*col, 255), width=max(2, self.S(3)))
         # panel ids: label faulty panels always, healthy ones only when they are large enough
         if show_ids:
+            widest = {}                     # a panel outlined in several parts gets one label, on the largest part
             for p in state["panels"]:
+                if p["poly"] is not None and len(p["poly"]) >= 3:
+                    area = float(np.prod(np.ptp(p["poly"], axis=0)))
+                    if area > widest.get(p["pid"], (0, None))[0]:
+                        widest[p["pid"]] = (area, p)
+            for _, p in widest.values():
                 poly = p["poly"]
                 if poly is None or len(poly) < 3:
                     continue
@@ -203,7 +209,7 @@ class HudRenderer:
                f"{tot['annual_kwh'] / 1000:.1f} MWh / year", font=f_r, fill=TEXT)
         d.line((x0 + S(20), y0 + S(146), x0 + pw - S(20), y0 + S(146)), fill=LINE, width=1)
         # counters
-        for j, (lab, val) in enumerate((("PANELS", tot["n_panels"]), ("DEFECTS", tot["n_defects"]),
+        for j, (lab, val) in enumerate((("PANEL UNITS", tot["n_panels"]), ("DEFECTS", tot["n_defects"]),
                                          ("CRITICAL", tot["severity"][CRITICAL]))):
             cx = x0 + S(22) + j * S(124)
             d.text((cx, y0 + S(158)), lab, font=f_h, fill=MUTED)

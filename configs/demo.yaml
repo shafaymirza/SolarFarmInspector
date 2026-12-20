@@ -30,24 +30,24 @@ timeline:
     segment: rgb_topdown
     start: 4.0
     duration: 6.0
-    lower_third: {num: "02", title: "Healthy array, nothing flagged", sub: "256 panels tracked, no defects flagged on this pass", at: 0.3, show: 3.2}
+    lower_third: {num: "02", title: "Healthy array, nothing flagged", sub: "No defects flagged on this pass", at: 0.3, show: 3.2}
 
   - type: segment
     segment: rgb_closeup
     start: 1.0
     duration: 7.5
-    lower_third: {num: "03", title: "Soiling, droppings, cracks, snow", sub: "Held-out test images, never seen in training", at: 0.3, show: 3.2}
+    lower_third: {num: "03", title: "Soiling, droppings, cracks, snow", sub: "Validation and test images, not trained on", at: 0.3, show: 3.2}
 
   - type: segment
     segment: thermal_flight
     start: 3.5
     duration: 10.0
-    lower_third: {num: "04", title: "Thermal IR: hotspots to string faults", sub: "Real IR test images in a labelled mosaic pan", at: 0.3, show: 3.4}
+    lower_third: {num: "04", title: "Thermal IR: hotspots to string faults", sub: "Real IR validation and test images, mosaic pan", at: 0.3, show: 3.4}
 
   - type: image
     file: site_map_thermal_flight.png
     duration: 4.0
-    lower_third: {num: "05", title: "Site map of every fault", sub: "Motion-compensated, each defect counted once", at: 0.3, show: 3.0}
+    lower_third: {num: "05", title: "Site map of every fault", sub: "Motion-compensated, repeat sightings merged", at: 0.3, show: 3.0}
 
   - type: stats
     duration: 5.5

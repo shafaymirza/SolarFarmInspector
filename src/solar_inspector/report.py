@@ -142,7 +142,7 @@ def summary_card(combined: dict, cfg: dict, size=(1920, 1080), subtitle: str = "
     d.text((int(110 * s), int(90 * s)), "INSPECTION SUMMARY", font=font(int(26 * s), "semibold"), fill=ACCENT)
     d.text((int(110 * s), int(128 * s)), subtitle or "Drone survey, RGB + thermal", font=font(int(44 * s), "bold"),
            fill=TEXT)
-    tiles = [("Panels inspected", f"{combined['n_panels']}"),
+    tiles = [("Panel units", f"{combined['n_panels']}"),
              ("Defects found", f"{combined['n_defects']}"),
              ("Power lost now", f"{combined['kw']:.1f} kW"),
              ("Revenue at risk / yr", money(combined["annual_money"], cur))]
@@ -273,7 +273,7 @@ figure img{{width:100%;display:block}}figcaption{{padding:4px 8px;color:var(--mu
 @media(max-width:800px){{.two{{grid-template-columns:1fr}}td,th{{padding:5px}}}}footer{{color:var(--muted);margin-top:30px;font-size:12px}}
 </style></head><body><main>
 <h1>{html.escape(title)}</h1><div class="sub">Generated {date.today().isoformat()} by Solar Farm Inspector (YOLO11 panel segmentation, RGB and thermal defect detection)</div>
-<div class="kpis"><div class="k"><small>Panels inspected</small><div>{combined['n_panels']}</div></div>
+<div class="kpis"><div class="k"><small>Panel units</small><div>{combined['n_panels']}</div></div>
 <div class="k"><small>Defects found</small><div>{combined['n_defects']}</div></div>
 <div class="k"><small>Critical panels</small><div>{combined['severity'][CRITICAL]}</div></div>
 <div class="k a"><small>Power lost</small><div>{combined['kw']:.2f} kW</div></div>

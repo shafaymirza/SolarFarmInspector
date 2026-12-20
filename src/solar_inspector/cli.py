@@ -43,7 +43,8 @@ def main(argv=None):
             return
     from .report import build_reports
 
-    summaries = [json.load(open(f)) for f in sorted(out.glob("*_summary.json"))]
+    summaries = [json.load(open(f)) for f in sorted(out.glob("*_summary.json"))
+                 if f.name != "inspection_summary.json"]  # our own combined output, not a segment
     comb, maint = build_reports(out, summaries, cfg, getattr(a, "title", "Solar Farm Inspection Report"))
     print(f"report: {comb['n_panels']} panels, {comb['n_defects']} defects, {comb['kw']:.2f} kW lost, "
           f"{len(maint)} maintenance items -> {out / 'inspection_report.html'}")

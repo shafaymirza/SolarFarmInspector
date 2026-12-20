@@ -82,16 +82,97 @@ def smooth_box(old: np.ndarray | None, new: np.ndarray, a: float = 0.35) -> np.n
     return new.copy() if old is None else (1 - a) * old + a * new
 
 
+def same_spot(a: np.ndarray, b: np.ndarray, iou: float = 0.3, inside: float = 0.6) -> bool:
+    """True when two ground boxes are the same defect seen twice (a large box around a small one is not)."""
+    iw = min(a[2], b[2]) - max(a[0], b[0])
+    ih = min(a[3], b[3]) - max(a[1], b[1])
+    if iw <= 0 or ih <= 0:
+        return False
+    inter = iw * ih
+    sa, sb = (a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1])
+    return bool(inter / (sa + sb - inter) >= iou and inter / min(sa, sb) >= inside)
+
+
+class GroundMap:
+    """Which panel owns each patch of ground, so one physical area is never counted as two panels.
+
+    The segmenter may outline a whole row in one frame and parts of it in the next, and the tracker may
+    jump between neighbouring rows. So a panel is identified by the ground it stands on, not by a track id.
+    """
+
+    def __init__(self, cell: float = 8.0, min_share: float = 0.5, merge_share: float = 0.7):
+        self.cell, self.min_share, self.merge_share = cell, min_share, merge_share
+        self.owner: dict[tuple, int] = {}
+        self.size: dict[int, int] = {}
+        self.parent: dict[int, int] = {}
+
+    def find(self, p: int) -> int:
+        while self.parent.get(p, p) != p:
+            p = self.parent[p]
+        return p
+
+    def cells(self, poly: np.ndarray) -> list[tuple]:
+        p = np.asarray(poly, np.float64) / self.cell
+        x0, y0 = np.floor(p.min(0)).astype(int)
+        x1, y1 = np.ceil(p.max(0)).astype(int)
+        m = np.zeros((y1 - y0 + 1, x1 - x0 + 1), np.uint8)
+        cv2.fillPoly(m, [np.round(p - [x0, y0]).astype(np.int32)], 1)
+        ys, xs = np.nonzero(m)
+        return list(zip((xs + x0).tolist(), (ys + y0).tolist()))
+
+    def locate(self, poly: np.ndarray, create: bool = False) -> int | None:
+        """Panel standing on the ground under `poly`; with `create`, unowned ground becomes a new panel."""
+        cells = self.cells(poly)
+        hit: dict[int, int] = {}
+        for c in cells:
+            o = self.owner.get(c)
+            if o is not None:
+                o = self.find(o)
+                hit[o] = hit.get(o, 0) + 1
+        match = [o for o, n in hit.items() if n >= self.min_share * min(len(cells), self.size[o])]
+        if match:
+            pid = max(match, key=hit.get)
+            # one outline that covers several known panels almost completely: they were parts of one panel
+            whole = [o for o in match if hit[o] >= self.merge_share * self.size[o]]
+            if len(whole) > 1 and pid in whole:
+                pid = min(whole)
+                for o in whole:
+                    if o != pid:
+                        self.parent[o] = pid
+                        self.size[pid] += self.size.pop(o)
+        elif create:
+            pid = len(self.parent) + 1
+            self.parent[pid] = pid
+            self.size[pid] = 0
+        else:
+            return None
+        for c in cells:
+            if c not in self.owner:
+                self.owner[c] = pid
+                self.size[pid] += 1
+        self.size[pid] = max(1, self.size[pid])
+        return pid
+
+
 # ----------------------------------------------------------------------------- state
 @dataclass
-class Panel:
-    tid: int
+class PanelTrack:
+    """One tracker id. Several tracks over time (or at once) can belong to the same physical panel."""
     first_frame: int
     hits: int = 0
-    pid: str | None = None              # display id, given once confirmed
-    world_box: np.ndarray | None = None
+    panel: int | None = None            # key into Inspector.panels, set once confirmed
+    stray: int = 0                      # consecutive hits away from that panel
     world_poly: np.ndarray | None = None
     last_seen: int = 0
+
+
+@dataclass
+class Panel:
+    key: int
+    pid: str                            # display id
+    first_frame: int
+    world_poly: np.ndarray | None = None
+    world_area: float = 0.0
     best_area: float = 0.0
     best_frame: int = 0
     defects: set = field(default_factory=set)
@@ -125,8 +206,11 @@ class Inspector:
         self.decay = tp["vote_decay"]
         self.panel_trk = Tracker(tp, fps)
         self.defect_trk = Tracker(tp, fps)
+        self.tracks: dict[int, PanelTrack] = {}
         self.panels: dict[int, Panel] = {}
         self.defects: dict[int, Defect] = {}
+        self.ground = GroundMap()
+        self.defect_alias: dict[int, int] = {}   # re-found defect track -> the defect it really is
         self.n_panels = 0
         self.n_defects = 0
         self.types = cfg["defect_types"]
@@ -152,31 +236,25 @@ class Inspector:
             rows = self.panel_trk.update(np.zeros((0, 4)), np.zeros(0), np.zeros(0))
         for r in rows:
             tid, di = int(r[4]), int(r[7])
-            p = self.panels.get(tid)
-            if p is None:
-                p = self.panels[tid] = Panel(tid, fi)
-            p.hits += real
-            p.last_seen = fi
+            t = self.tracks.get(tid)
+            if t is None:
+                t = self.tracks[tid] = PanelTrack(fi)
+            t.hits += real
+            t.last_seen = fi
             poly = pan["poly"][di]
             if poly is None or len(poly) < 3:
                 bx1, by1, bx2, by2 = pan["xyxy"][di]
                 poly = np.array([[bx1, by1], [bx2, by1], [bx2, by2], [bx1, by2]], np.float32)
-            p.world_box = smooth_box(p.world_box, warp_boxes(pan["xyxy"][di:di + 1], H)[0], 0.5)
-            p.world_poly = warp_points(poly, H)
-            x1, y1, x2, y2 = pan["xyxy"][di]
-            area = (x2 - x1) * (y2 - y1)
-            if area > p.best_area:
-                p.best_area, p.best_frame = area, fi
-            if p.pid is None and p.hits >= self.min_hits:
-                self.n_panels += 1
-                p.pid = f"P-{self.n_panels:03d}"
+            t.world_poly = warp_points(poly, H)
             img_polys[tid] = poly
-        for tid, p in self.panels.items():
-            if p.pid and fi - p.last_seen <= self.hold:
+            if real and t.hits >= self.min_hits:
+                self._place(t, fi, pan["xyxy"][di])
+        for tid, t in self.tracks.items():
+            if t.panel and fi - t.last_seen <= self.hold:
                 poly = img_polys.get(tid)
                 if poly is None:
-                    poly = warp_points(p.world_poly, Hinv)
-                vis_panels.append((tid, poly))
+                    poly = warp_points(t.world_poly, Hinv)
+                vis_panels.append((t.panel, poly))
 
         # ---- defects
         vis_defects = []
@@ -188,6 +266,7 @@ class Inspector:
         seen = set()
         for r in rows:
             tid, di = int(r[4]), int(r[7])
+            tid = self.defect_alias.get(tid, tid)
             d = self.defects.get(tid)
             if d is None:
                 d = self.defects[tid] = Defect(tid, fi, ClassVote(len(self.names), self.decay))
@@ -205,12 +284,18 @@ class Inspector:
             best, best_ov = None, self.cfg["assignment"]["min_overlap"]
             for ptid, poly in img_polys.items():
                 ov = overlap_fraction(box, poly)
-                if ov >= best_ov:
-                    best, best_ov = ptid, ov
+                if ov >= best_ov and self.tracks[ptid].panel:
+                    best, best_ov = self.tracks[ptid].panel, ov
             d.panel_vote.update(best, conf)
             if d.did is None and d.hits >= self.min_hits:
-                self.n_defects += 1
-                d.did = f"D-{self.n_defects:03d}"
+                twin = next((o for o in self.defects.values()
+                             if o.did and o.tid not in seen and same_spot(o.world_box, d.world_box)), None)
+                if twin is not None:            # an earlier defect that was lost and found again
+                    self._absorb(twin, d)
+                    tid = twin.tid
+                else:
+                    self.n_defects += 1
+                    d.did = f"D-{self.n_defects:03d}"
             seen.add(tid)
         for tid, d in self.defects.items():
             if fi - d.last_seen <= self.hold and d.hits >= 2:
@@ -220,23 +305,61 @@ class Inspector:
 
         # ---- panel health from confirmed defects
         self._link()
-        health = {tid: self.panel_health(p) for tid, p in self.panels.items() if p.pid}
+        health = {p.key: self.panel_health(p) for p in self.roots()}
         return {
-            "panels": [{"tid": t, "pid": self.panels[t].pid, "poly": poly, **health[t]} for t, poly in vis_panels],
+            "panels": [{"tid": t, "pid": self.root(t).pid, "poly": poly, **health[self.root(t).key]}
+                       for t, poly in vis_panels],
             "defects": vis_defects,
             "totals": self.totals(),
         }
 
     # .......................................................................... aggregation
+    def _place(self, t: PanelTrack, fi: int, box: np.ndarray):
+        """Work out which physical panel a confirmed track is on right now."""
+        # a track that jumps to empty ground must stay there for a few hits before it founds a new panel
+        key = self.ground.locate(t.world_poly, create=t.panel is None or t.stray + 1 >= self.min_hits)
+        if key is None:
+            t.stray += 1
+            return
+        t.stray, t.panel = 0, key
+        p = self.panels.get(key)
+        if p is None:
+            self.n_panels += 1
+            p = self.panels[key] = Panel(key, f"P-{self.n_panels:03d}", fi)
+        world_area = float(cv2.contourArea(t.world_poly.astype(np.float32)))
+        if world_area > p.world_area:
+            p.world_area, p.world_poly = world_area, t.world_poly
+        area = float((box[2] - box[0]) * (box[3] - box[1]))
+        if area > p.best_area:
+            p.best_area, p.best_frame = area, fi
+
+    def root(self, key: int) -> Panel:
+        return self.panels[self.ground.find(key)]
+
+    def roots(self) -> list[Panel]:
+        """Physical panels, leaving out any that turned out to be part of another one."""
+        return [p for k, p in self.panels.items() if self.ground.find(k) == k]
+
+    def _absorb(self, old: Defect, new: Defect):
+        self.defect_alias[new.tid] = old.tid
+        old.vote.score += new.vote.score
+        old.panel_vote.c.update(new.panel_vote.c)
+        old.hits += new.hits
+        old.last_seen = new.last_seen
+        old.world_box = new.world_box
+        old.conf_max = max(old.conf_max, new.conf_max)
+        if new.best_conf > old.best_conf:
+            old.best_conf, old.best_frame, old.best_box = new.best_conf, new.best_frame, new.best_box
+        del self.defects[new.tid]
+
     def _link(self):
         for p in self.panels.values():
             p.defects.clear()
         for d in self.defects.values():
             if d.did is None:
                 continue
-            ptid = d.panel_vote.best
-            if ptid in self.panels and self.panels[ptid].pid:
-                self.panels[ptid].defects.add(d.tid)
+            if d.panel_vote.best is not None:
+                self.root(d.panel_vote.best).defects.add(d.tid)
 
     def defect_key(self, d: Defect) -> str:
         return self.names[d.vote.best]
@@ -258,10 +381,10 @@ class Inspector:
             counts[k] += 1
             kw += self.types[k].kw_lost(self.econ["module_wp"])
         sev = {OK: 0, WARNING: 0, CRITICAL: 0}
-        for p in self.panels.values():
-            if p.pid:
-                sev[self.panel_health(p)["severity"]] += 1
-        n_panels = sum(1 for p in self.panels.values() if p.pid)
+        roots = self.roots()
+        for p in roots:
+            sev[self.panel_health(p)["severity"]] += 1
+        n_panels = len(roots)
         return {"counts": counts, "n_defects": sum(counts.values()), "n_panels": n_panels, "severity": sev,
                 **loss_summary(kw, self.econ)}
 
@@ -273,8 +396,7 @@ class Inspector:
         for d in sorted(self.confirmed(), key=lambda d: d.did):
             k = self.defect_key(d)
             t = self.types[k]
-            ptid = d.panel_vote.best
-            pid = self.panels[ptid].pid if ptid in self.panels else None
+            pid = self.root(d.panel_vote.best).pid if d.panel_vote.best is not None else None
             kw = t.kw_lost(econ["module_wp"])
             cx, cy = (d.world_box[:2] + d.world_box[2:]) / 2
             defects.append({
@@ -288,9 +410,7 @@ class Inspector:
                 "best_box": [round(float(v), 1) for v in d.best_box],
             })
         panels = []
-        for p in self.panels.values():
-            if not p.pid:
-                continue
+        for p in self.roots():
             h = self.panel_health(p)
             kw = sum(self.types[k].kw_lost(econ["module_wp"]) for k in h["defect_keys"])
             panels.append({
